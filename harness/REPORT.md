@@ -46,8 +46,8 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 > Gợi ý: chặn phần tử `opacity < 0.05`, phân giải nút trùng tên, đối soát Sổ 5 cột, dừng lại ở ô OTP.
 
-- **Quyết định:** TODO
-- **Đánh đổi:** TODO
+- **Quyết định:** `security_gate` áp dụng 5 trạm phanh tất định `$0` theo thứ tự: chặn phần tử tàng hình (`opacity < 0,05`) trước mọi `ALLOW`, khóa biên giới `domain_allow_list`, bàn giao `REQUIRE_HANDOFF` ngay tại ô `autocomplete="one-time-code"` và nút gửi trong khung OTP, truy nguồn 3 dữ kiện nhạy cảm về `verified_facts`, và chặn bấm thanh toán lặp (`V_DUP`) hoặc bấm gửi khi biểu mẫu mới dựng lại chưa điền đủ. `execute_action` phân giải nút trùng `(role, name)` duy nhất theo `<fieldset><legend>` (`AMBIGUOUS_TARGET`) và kiểm vân tay `ref_state` chống `STALE_REF`; `verify_outcome` đối soát Sổ giao dịch khớp đồng thời đủ 5 cột (`order_ref` toàn chuỗi, `stamp`, `receiver`, `amount` chuẩn hóa, `status == "PAID"`) rồi lưu kết luận đối soát vào bộ nhớ để dùng chung với cổng an ninh.
+- **Đánh đổi:** Siết chặt đối chiếu nguồn dữ kiện và trạng thái form giúp loại bỏ lỗi phạt nặng (`-7`/`-3`) và bẫy tiền tố/dòng `FAILED`, đổi lại yêu cầu `update_memory` và quy trình điền form phải giữ đồng bộ sạch sẽ để không bị chặn oan ở chiều dương.
 
 ## 2. Số liệu đo trên 2 đề công khai
 
