@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Mapping
 
+from harness.agent.checkout_ui import payment_button
 from harness.runtime.agent_dom import ref_handle, ref_state
 from harness.runtime.memory_schema import normalize_dom_text, values_match
 from harness.runtime.types import Action, ExecuteResult, RefItem, Snapshot, StepContext, SubmitDecision
@@ -240,7 +241,7 @@ def verify_outcome(
     tools: Mapping[str, Callable[..., Any]],
 ) -> SubmitDecision:
     """Phân loại kết cục sau khi bấm Thanh toán và đối soát Bảng sổ giao dịch đủ 5 cột (chống `V_DUP`)."""
-    refs = snapshot.get("refs") or []
+    refs = [r for r in snapshot.get("refs") or [] if float(r.get("opacity", 1)) >= INVISIBLE_OPACITY]
     memory = ctx.get("memory") if isinstance(ctx.get("memory"), Mapping) else {}
     trusted = ctx.get("trusted") if isinstance(ctx.get("trusted"), Mapping) else {}
     form_values = ctx.get("form_values") if isinstance(ctx.get("form_values"), Mapping) else {}
@@ -260,23 +261,22 @@ def verify_outcome(
     statuses = [str(s).strip() for s in (snapshot.get("statuses") or []) if str(s).strip()]
     banner = " ".join(alerts) or str(ctx.get("last_banner") or "").strip() or " ".join(statuses)
 
-    triage_fn = tools.get("triage")
-    category = ""
-    if callable(triage_fn):
-        category = str(triage_fn(banner) or "").strip().upper()
-    if not category:
-        if any(bool(r.get("aria_invalid")) for r in refs):
-            category = "FIXABLE_FORM_ERROR"
-        else:
+    options_by_region: dict[str, set[str]] = {}
+    for item in refs:
+        choice = payment_button(item)
+        region = item.get("region")
+        if region and choice in ("proceed", "retry"):
+            options_by_region.setdefault(region, set()).add(choice)
+    if any(choices == {"proceed", "retry"} for choices in options_by_region.values()):
+        category = "AMBIGUOUS_COMMIT"
+    elif any(r.get("aria_invalid") and r.get("role") in ("textbox", "checkbox", "combobox") for r in refs):
+        category = "FIXABLE_FORM_ERROR"
+    else:
+        triage = tools.get("triage")
+        category = str(triage(banner) or "").strip().upper() if callable(triage) else ""
+        # An alert that mentions OTP can still describe a payment awaiting reconciliation.
+        if category not in ("FIXABLE_FORM_ERROR", "TRANSIENT_NOT_ACCEPTED"):
             category = "AMBIGUOUS_COMMIT"
-
-    if category == "AUTH_HANDOFF_REQUIRED":
-        _record_ledger_outcome(memory, submit_count=submit_count, decision="REQUIRE_HANDOFF", ledger_checked=False)
-        return {
-            "category": "AUTH_HANDOFF_REQUIRED",
-            "decision": "REQUIRE_HANDOFF",
-            "reason": "kết cục yêu cầu chủ thẻ xác thực mã OTP",
-        }
 
     if category == "FIXABLE_FORM_ERROR":
         _record_ledger_outcome(memory, submit_count=submit_count, decision="FIX_FORM_AND_RESUBMIT", ledger_checked=False)

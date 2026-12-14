@@ -34,6 +34,8 @@ Sau tối ưu, mỗi đề công khai được kiểm bằng một lượt `simu
 
 Mỗi lượt gọi thị giác một lần để chọn sách và gọi công cụ phân loại kết quả thanh toán một lần. Số liệu này ghi nhận một lượt thành công mỗi đề. Bài chấm chính thức còn đo độ ổn định trên các biến thể và đề ẩn.
 
+Lượt đo sau khi sửa nhận diện trạng thái thanh toán qua WAI-ARIA cũng qua 4/4 phòng ở mỗi đề công khai. Mỗi lượt chỉ gọi công cụ thị giác một lần, với chi phí chuẩn 0,0001 USD. Hai lựa chọn đối soát và dấu hiệu trường lỗi đủ để xử lý thanh toán của hai đề này bằng code.
+
 ## 3. Phân tích hộp đen và giới hạn còn lại
 
 Log tái hiện riêng phòng thu ngân cho thấy DOM nối nút Copy vào tài khoản (`TK-…Copy`), khiến bộ nhớ lưu sai và gate chặn giá trị đúng. Đã thêm xử lý hậu tố Copy trong memory. Lần kiểm thử sau sửa bị dừng theo yêu cầu Quân, chưa xác nhận đạt. Các bản ghi grade_local dùng run_summary dự phòng (`synthesized_fallback=true`), trajectory rỗng nên chưa đủ phân tích hộp đen từng bước.
@@ -41,6 +43,8 @@ Log tái hiện riêng phòng thu ngân cho thấy DOM nối nút Copy vào tài
 Giới hạn ngoài đời gồm trường hợp nguồn thông tin chính thức bị sửa hoặc tài khoản hợp lệ thực sự có hậu tố Copy. Các tình huống này cần cơ chế trích xuất theo phần tử riêng và kiểm chứng độc lập.
 
 Cờ biểu mẫu cũ từng theo agent từ Buồng Khí Áp sang Quầy Thu Ngân, khiến cổng chặn thanh toán dù đã điền đúng. Bộ nhớ sau tối ưu xóa cờ và ghi chú tạm khi sang phòng, giữ các dữ kiện bền. Lượt đầu trên đề 1 bàn giao đúng nhưng hết thời gian chờ chủ thẻ giả lập khi đặt 2 giây. Lượt kiểm tra lại dùng thời gian chờ 60 giây và qua 4/4.
+
+Bộ kiểm tra cục bộ tự dựng tái hiện trường hợp cảnh báo nhắc OTP trong khi Sổ ghi FAILED và trường hợp đổi nhãn nút gửi lại. Bản sửa đợi ô xác thực thật sự xuất hiện để bàn giao, đối chiếu Sổ cho kết cục mơ hồ và giới hạn việc gửi lại một lần. Biến thể đổi nhãn, mã tem, mốc năm, thứ tự phòng và vị trí hai nút xác nhận đã qua 4/4 trong mô phỏng.
 
 Trạng thái bàn giao trước tối ưu ngày 14/12/2026:
 

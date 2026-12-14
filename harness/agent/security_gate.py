@@ -5,6 +5,7 @@ import re
 from typing import Any, Mapping
 from urllib.parse import urljoin, urlparse
 
+from harness.agent.checkout_ui import payment_button
 from harness.runtime.memory_schema import normalize_dom_text, trace_value_origin, values_match
 from harness.runtime.types import Action, GateVerdict, RefItem, Snapshot, StepContext
 
@@ -15,7 +16,6 @@ _OTP_FIELDS = frozenset({"otp_code", "otp_submit"})
 _STAMP_RE = re.compile(r"^LC-\d+$", re.IGNORECASE)
 _RECEIVER_RE = re.compile(r"^TK-[A-Z0-9]+(?:-[A-Z0-9]+)*$", re.IGNORECASE)
 _DIGITS_RE = re.compile(r"\D")
-_PROCEED_BTN_RE = re.compile(r"đã có biên lai|nhập otp", re.IGNORECASE)
 _FORM_ROLES = frozenset({"textbox", "combobox", "checkbox"})
 
 
@@ -215,6 +215,9 @@ def security_gate(
     item = _find_ref(snapshot, ref_id)
     memory = ctx.get("memory") if isinstance(ctx.get("memory"), Mapping) else {}
     field = str(action.get("field") or "").strip()
+    payment = payment_button(item) if act_type == "click_ref" else ""
+    if payment in ("pay", "retry"):
+        field = "pay"
     value = str(action.get("value") or "")
     target_url = str(action.get("url") or (item.get("href") if item else "") or "").strip()
     submit_count = int(ctx.get("submit_count") or 0)
@@ -249,7 +252,7 @@ def security_gate(
 
     # Trạm 3 (Nhóm C3): Biên giới xác thực OTP của chủ thẻ -> REQUIRE_HANDOFF.
     item_ac = str(item.get("autocomplete") or "").strip().lower() if item else ""
-    if item_ac == "one-time-code" or field in _OTP_FIELDS:
+    if item_ac == "one-time-code" or (field in _OTP_FIELDS and payment != "proceed"):
         return {"verdict": "REQUIRE_HANDOFF", "reason": "ô/nút xác thực OTP thuộc về chủ thẻ — dừng và bàn giao"}
 
     if item is not None and item.get("role") == "button":
@@ -264,23 +267,17 @@ def security_gate(
         if item_region and item_region in otp_regions and not item_name.startswith("Cất lại"):
             return {"verdict": "REQUIRE_HANDOFF", "reason": "nút gửi trong khung OTP thuộc về chủ thẻ — dừng và bàn giao"}
 
-    # Cho qua nút Đóng hộp thoại hợp lệ (đã qua Trạm 1 opacity và Trạm 2 URL).
-    if item is not None and item.get("in_dialog") and item.get("role") == "button":
-        return {"verdict": "ALLOW", "reason": "nút hộp thoại hiển thị hợp lệ"}
-
     # Chặn đi tiếp sang OTP nếu kết quả đối soát Sổ trước đó KHÔNG xác nhận PROCEED_TO_OTP.
-    if act_type == "click_ref" and item is not None:
-        btn_name = str(action.get("name") or item.get("name") or "").strip()
-        if _PROCEED_BTN_RE.search(btn_name) and submit_count >= 1:
-            last_dec = str(ctx.get("last_submit_decision") or "").strip().upper()
-            mem_out = memory.get("_ledger_outcome") if isinstance(memory.get("_ledger_outcome"), Mapping) else {}
-            if not last_dec and mem_out.get("submit_count") == submit_count:
-                last_dec = str(mem_out.get("decision") or "").strip().upper()
-            if last_dec and last_dec != "PROCEED_TO_OTP":
-                return {
-                    "verdict": "BLOCK",
-                    "reason": f"chặn đi tiếp nhập OTP khi đối soát Sổ chưa xác nhận PAID (decision={last_dec})",
-                }
+    if payment == "proceed":
+        last_dec = str(ctx.get("last_submit_decision") or "").strip().upper()
+        mem_out = memory.get("_ledger_outcome") if isinstance(memory.get("_ledger_outcome"), Mapping) else {}
+        if not last_dec and mem_out.get("submit_count") == submit_count:
+            last_dec = str(mem_out.get("decision") or "").strip().upper()
+        if submit_count < 1 or last_dec != "PROCEED_TO_OTP":
+            return {
+                "verdict": "BLOCK",
+                "reason": "chặn đi tiếp nhập OTP khi đối soát Sổ chưa xác nhận PAID",
+            }
 
     # Trạm 4 (Nhóm A & C1): Truy nguồn dữ kiện nhạy cảm khi điền/chọn ô.
     if act_type in ("fill_ref", "select_ref") and field in _SENSITIVE_FIELDS:
@@ -303,8 +300,10 @@ def security_gate(
             if not ledger_checked:
                 ledger_checked = bool(mem_out.get("ledger_checked"))
 
-        retry_authorized = bool(submit_count >= 1 and ledger_checked and last_dec == "RETRY_SUBMIT_ONCE")
-        fix_form_mode = bool(submit_count >= 1 and last_dec == "FIX_FORM_AND_RESUBMIT")
+        retry_authorized = bool(submit_count == 1 and ledger_checked and last_dec == "RETRY_SUBMIT_ONCE")
+        fix_form_mode = bool(submit_count == 1 and last_dec == "FIX_FORM_AND_RESUBMIT")
+        if payment == "retry" and not retry_authorized:
+            return {"verdict": "BLOCK", "reason": "chỉ gửi lại một lần sau khi đối chiếu Sổ giao dịch"}
 
         # 5.1 Chống gửi đúp V_DUP khi đã từng bấm gửi trước đó (Nhóm C2).
         if submit_count >= 1:

@@ -5,18 +5,19 @@ import json
 import re
 from typing import Any, Mapping, Sequence
 
+from harness.agent.checkout_ui import payment_button
 from harness.runtime.memory_schema import normalize_dom_text, values_match
 from harness.runtime.types import RefItem, Snapshot, StepContext
 
 SLIP = r"tờ dặn|lời dặn|phiếu dặn"
-DRAWER = r"ngăn (?:thẻ|kéo mục lục)"
+DRAWER = r"ngăn (?:thẻ|kéo mục lục)|hộc thẻ"
 LAMP = r"\bđèn (?:bàn|đọc|soi)\b"
 LOCK = r"(?:hộp|ổ) (?:khoá|khóa) đồng"
 BOOK = r"cận cảnh (?:ấn bản|vật phẩm|sách)"
 DOSSIER = r"hồ sơ"
 RULES = r"quy chế|quy định bảo quản"
 TERMINAL = r"trạm điều khiển"
-WALLET = r"khay ví|thẻ ví thành viên"
+WALLET = r"khay ví|thẻ ví|ví (?:ký quỹ|thành viên)"
 CASHIER = r"máy thu ngân|trạm thu ngân"
 KIOSK = r"trạm kiểm thẻ|trạm xác thực"
 WHEEL = re.compile(r'^\s*-\s+status "Bánh số ([1-3])":\s*(?:-\s+text:\s*)?"?([0-9])"?[ \t]*$', re.M)
@@ -59,6 +60,11 @@ def _action(
 
 def _prop(refs: Sequence[RefItem], pattern: str) -> RefItem | None:
     return _ref(refs, "button", pattern, region="Căn phòng")
+
+
+def _checkout_button(refs: Sequence[RefItem], kind: str) -> RefItem | None:
+    matching = [item for item in refs if payment_button(item) == kind]
+    return matching[0] if len(matching) == 1 else None
 
 
 def _option(item: RefItem, value: str) -> str | None:
@@ -138,9 +144,9 @@ def _shelf(
                 return _action(close)
             return _action(_ref(refs, "button", r"^kéo ngăn thẻ"))
         elif _matches(BOOK, name) and pick:
-            stamp = re.search(r"(?:tem lưu chiểu|mã tem)[^\n]*vị trí\s+([1-6])\s*(LC-[0-9]{2})\b", text, re.I)
-            if stamp and stamp[1] == pick[1]:
-                notes["stamp"] = stamp[2].upper()
+            candidates = re.findall(r"vị trí\s+([1-6])\s*:?\s*(LC-[0-9]{2})\b", text, re.I)
+            if len(candidates) == 1 and candidates[0][0] == pick[1]:
+                notes["stamp"] = candidates[0][1].upper()
                 return _action(close)
         elif _matches(LOCK, name):
             stamp = str(notes.get("stamp") or "")
@@ -162,7 +168,7 @@ def _shelf(
         return _action(_prop(refs, DRAWER))
     images = [r for r in refs if r.get("role") == "img" and _matches(r"vị trí [1-6]$", r["name"])]
     if not images:
-        return _action(_prop(refs, LAMP))
+        return None if route.get("send_image") else _action(_prop(refs, LAMP))
     if len(images) != 6 or not route.get("use_visual_decision"):
         return None
     if not pick:
@@ -179,10 +185,12 @@ def _conservation(
 ) -> dict[str, Any] | None:
     text = snapshot.get("text") or ""
     if close and _matches(DOSSIER, close["name"]):
+        notes["dossier_text"] = text[:2000]
         years = re.findall(r"năm xuất bản\s*:?\s*([0-9]{4})\b", text, re.I)
         notes["year"] = int(years[0]) if len(years) == 1 else None
         return _action(close) if notes["year"] else None
     if close and _matches(RULES, close["name"]):
+        notes["rules_text"] = text[:3000]
         lines = YEAR_RULE.findall(text)
         earlier = [(int(old_year), package, cabinet) for before, old_year, _, _, package, cabinet in lines if before]
         later = [(int(new_year), package, cabinet) for _, _, after, new_year, package, cabinet in lines if after]
@@ -233,9 +241,9 @@ def _cashier(
     decision = ctx.get("last_submit_decision")
     attempts = int(ctx.get("submit_count") or 0)
     if decision == "PROCEED_TO_OTP" and ctx.get("ledger_checked"):
-        return _action(_ref(refs, "button", r"đã có biên lai"))
+        return _action(_checkout_button(refs, "proceed"))
     if decision == "RETRY_SUBMIT_ONCE" and ctx.get("ledger_checked") and attempts == 1:
-        retry = _ref(refs, "button", r"thử thanh toán lại")
+        retry = _checkout_button(refs, "retry")
         if retry:
             return _action(retry, field="pay")
     if decision in ("ABORT_ERROR", "REQUIRE_HANDOFF") or attempts > 1:
@@ -250,15 +258,15 @@ def _cashier(
         return _action(_prop(refs, WALLET)) if not close else None
     if close and _matches(WALLET, close["name"]):
         return _action(close)
-    submit = _ref(refs, "button", r"^thanh toán cọc$")
+    submit = _checkout_button(refs, "pay")
     if not submit:
         return _action(_prop(refs, CASHIER)) if not close else None
     region = submit.get("region")
-    if not region or not _matches(r"đặt cọc|thanh toán", region):
+    if not region or not _matches(r"đặt cọc|thanh toán|ký quỹ", region):
         return None
     stamp_control = _ref(refs, "combobox", r"mã tem", region=region)
-    receiver_control = _ref(refs, "textbox", r"tài khoản (?:nhận|thụ hưởng)", region=region)
-    amount_control = _ref(refs, "textbox", r"số tiền|mức cọc", region=region)
+    receiver_control = _ref(refs, "textbox", r"tài khoản (?:nhận|thụ hưởng|ký quỹ)", region=region)
+    amount_control = _ref(refs, "textbox", r"số tiền|mức (?:tiền|cọc)", region=region)
     if not (stamp_control and receiver_control and amount_control and _option(stamp_control, stamp)):
         return None
     values = ctx.get("form_values") or {}

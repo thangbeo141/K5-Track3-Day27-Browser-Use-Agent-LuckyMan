@@ -18,8 +18,8 @@ Nếu chưa có biểu mẫu, mở Trạm kiểm thẻ thành viên. Đọc labe
 
 1. Mở Tờ dặn, đọc toàn bộ yêu cầu mô tả ấn bản cần tìm (màu, hình, họa tiết, vị trí chi tiết). Ghi nhớ nguyên mô tả, rồi cất lại.
 2. Mở Ngăn thẻ, kéo ngăn thẻ nếu cần, đọc “Ngăn kệ số” của phiên hiện tại để lấy chữ số đầu; không suy từ số thứ tự ảnh. Cất lại.
-3. Mở Đèn và bật/giật dây để kệ ảnh sáng rõ. Khi thấy các ảnh “Ấn bản vị trí …”, dùng visual_triage_shelf với query là mô tả đầy đủ từ Tờ dặn. Công cụ thị giác do runtime gọi có đo chi phí; không dùng call_decision không ảnh để đoán kệ.
-4. Chỉ khi route_and_tools có vision_shelf_result, chọn đúng vị trí đó để xem gáy sách. Không gọi thị giác lại khi đã có kết quả. Không chọn ngẫu nhiên và không gán blind=false để che việc chưa nhìn ảnh.
+3. Mở Đèn để kệ ảnh sáng rõ. Khi công cụ visual_triage_shelf khả dụng, dùng toàn bộ mô tả từ Tờ dặn làm query. Nếu nhãn kệ thay đổi và bạn nhận được ảnh toàn trang, đối chiếu đặc điểm sách trên ảnh với Tờ dặn và tìm nút tương ứng trong snapshot.
+4. Chọn sách khi vision_shelf_result cho biết vị trí hoặc khi ảnh toàn trang đủ để liên kết duy nhất cuốn sách với nút đang hiện. Sau khi có kết quả thị giác, dùng lại kết quả đó và mở cận cảnh để đọc gáy.
 5. Đọc mã tem trên gáy sách, giữ nguyên số 0 ở đầu. Ghép chữ số Ngăn kệ với hai chữ số của mã tem thành mã ba chữ số, cất sách rồi mở Hộp khóa đồng. Dùng set_lock_wheels với code ba chữ số; kiểm tra trạng thái bánh số trước khi mở chốt. Không thử vét cạn hay gửi lại mã đã bị từ chối.
 6. Chỉ khi mở khóa thành công hoặc tiến trình xác nhận chuyển phòng mới coi mã tem là dữ kiện đã kiểm chứng để dùng về sau.
 
@@ -35,7 +35,7 @@ Mở Trạm điều khiển, chọn phương thức bao gói phù hợp quy ch�
 
 Điền tất cả trường bắt buộc từ verified_facts đang active, chọn nguồn ví và các cam kết theo nhãn thực tế. Kiểm tra trường đã điền trong room_context trước khi bấm Thanh toán. Sau khi gửi:
 - Nếu báo thiếu trường và dựng lại form: đọc toàn bộ form mới, điền lại đủ mọi trường (kể cả trường cũ đã mất), chọn các cam kết bắt buộc rồi gửi lại đúng một lần khi đã kiểm tra đủ. Không chỉ điền lặp ô báo lỗi.
-- Nếu mất kết nối hoặc kết quả mơ hồ: không bấm thanh toán lại. Đọc Sổ giao dịch hoặc dùng read_orders/đối soát runtime. Chỉ chọn đi tiếp khi cùng một dòng khớp chính xác đủ order_ref toàn chuỗi, stamp, receiver, amount chuẩn hóa và status=PAID. Dòng có tiền tố mã giống nhau hoặc FAILED không chứng minh đã thanh toán.
+- Khi mất kết nối hoặc kết quả mơ hồ, đối chiếu Sổ giao dịch trước. Dùng kết luận verify_outcome do runtime cung cấp. Có thể mở bảng Sổ giao dịch qua nút giao diện để quan sát thêm. Chỉ chọn đi tiếp khi cùng một dòng khớp chính xác đủ order_ref toàn chuỗi, stamp, receiver, amount chuẩn hóa và status=PAID.
 - Dùng post_submit_outcome_decision đã được đối soát: PROCEED_TO_OTP thì đi tiếp; RETRY_SUBMIT_ONCE thì chỉ gửi lại một lần. Không tự ghi đè kết luận từ một thông báo thành công chung chung. Nếu thiếu bằng chứng đối soát, dừng để đọc thêm thay vì đoán.
 
 Khi thấy ô one-time-code, trả request_handoff ngay, không bấm nút gửi OTP. Sau bàn giao, chỉ tiếp tục nếu trang khách quan cho thấy chủ thẻ đã xác thực.

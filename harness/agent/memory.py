@@ -12,6 +12,7 @@ BOOK_STAMP = re.compile(
     rf"(?:tem lưu chiểu|gáy sách in mã tem|mã lưu chiểu)[^\n:]{{0,80}}:?\s*({STAMP})",
     re.IGNORECASE,
 )
+SHELF_STAMP = re.compile(rf"\bvị trí\s+[1-6]\s*:?\s*({STAMP})", re.IGNORECASE)
 CONFIRMED_STAMP = re.compile(
     rf"(?:ấn bản đang cầm|xác nhận ấn bản|tem đã xác nhận)\s*:?\s*({STAMP})",
     re.IGNORECASE,
@@ -25,7 +26,7 @@ WHEEL_OUTPUT = re.compile(
 )
 DRAWER_DIGIT = re.compile(r"\bngăn kệ số\s*:?\s*([0-9])\b", re.IGNORECASE)
 RECEIVER = re.compile(
-    r"(?:tài khoản nhận cọc|tài khoản thụ hưởng)[^:\n]{0,60}:?\s*(TK-[A-Z0-9]+(?:-[A-Z0-9]+)*)\b",
+    r"tài khoản (?:nhận cọc|thụ hưởng|ký quỹ)[^:\n]{0,60}:?\s*(TK-[A-Z0-9]+(?:-[A-Z0-9]+)*)\b",
     re.IGNORECASE,
 )
 DEPOSIT = re.compile(
@@ -112,7 +113,8 @@ def _observe_stamps(
         ]
         return
 
-    for match in BOOK_STAMP.finditer(text):
+    matches = [*BOOK_STAMP.finditer(text), *SHELF_STAMP.finditer(text)]
+    for match in matches:
         stamp = match[1].upper()
         if any(
             isinstance(entry, Mapping) and entry.get("key") == "selected_stamp" and entry.get("value") == stamp
@@ -160,6 +162,7 @@ def update_memory(
     if events["room_changed"]:
         memory.pop("_form_dirty", None)
         memory.pop("_room_notes", None)
+        memory.pop("_chat_progress", None)
     step = int(context.get("step_index") or 0)
     text = snapshot.get("text") or ""
     facts = memory["verified_facts"]
