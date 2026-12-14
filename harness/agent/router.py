@@ -9,7 +9,12 @@ from harness.runtime.types import ModelRoute, Snapshot, StepContext
 
 def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     refs = [r for r in snapshot.get("refs", []) if r.get("opacity", 1.0) >= 0.05]
-    labels = "\n".join(str(r.get("name", "")) + " " + str(r.get("region", "")) for r in refs).lower()
+    # A door can name the next room. Identify the current room from its own controls.
+    controls = [
+        r for r in refs
+        if not re.match(r"^(?:cửa|cổng)\b", str(r.get("name", "")).strip(), re.I)
+    ]
+    labels = "\n".join(str(r.get("name", "")) + " " + str(r.get("region", "")) for r in controls).lower()
     text = labels + "\n" + str(snapshot.get("text", "")).lower()
     images = [r for r in refs if r.get("role") == "img"]
     shelf = len(images) >= 4 and (

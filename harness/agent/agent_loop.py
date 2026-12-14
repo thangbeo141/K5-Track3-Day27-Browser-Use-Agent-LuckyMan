@@ -1,8 +1,9 @@
-"""One measured plan, with one repair for malformed/stale actions."""
+"""Apply a local rule before asking a model to plan the next action."""
 from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 
+from harness.agent.room_steps import plan_room_step
 from harness.runtime.types import Snapshot, StepContext
 
 
@@ -35,6 +36,9 @@ def run_agent_step(
                 if r.get("autocomplete") == "one-time-code" and r.get("opacity", 1.0) >= 0.05), None)
     if otp:
         return {"type": "request_handoff", "ref": otp["ref"], "reason": "Owner must complete OTP authentication"}
+    planned = plan_room_step(snapshot, route, ctx)
+    if planned is not None:
+        return planned
     system = llm_tools["compose_system_prompt"](route.get("context_id"))
     prompt = str(ctx.get("compressed_prompt") or "")
     for attempt in range(2):

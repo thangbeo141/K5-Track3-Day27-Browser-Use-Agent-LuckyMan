@@ -157,6 +157,9 @@ def update_memory(
     ensure_memory_structure(memory)
     context = ctx or {}
     events = _page_events(memory, context)
+    if events["room_changed"]:
+        memory.pop("_form_dirty", None)
+        memory.pop("_room_notes", None)
     step = int(context.get("step_index") or 0)
     text = snapshot.get("text") or ""
     facts = memory["verified_facts"]
@@ -190,7 +193,8 @@ def update_memory(
     _observe_stamps(snapshot, memory, facts, hypotheses, events, step, text)
 
     invalid = any(ref.get("aria_invalid") for ref in snapshot.get("refs") or [])
-    if events["form_rebuilt"] or events["alert_appeared"] or invalid or snapshot.get("alerts"):
+    stale_form = not events["room_changed"] and (events["form_rebuilt"] or events["alert_appeared"])
+    if stale_form or invalid or snapshot.get("alerts"):
         for entry in facts.values():
             if isinstance(entry, dict) and entry.get("durability") == "ephemeral":
                 entry["status"] = "needs_reverify"

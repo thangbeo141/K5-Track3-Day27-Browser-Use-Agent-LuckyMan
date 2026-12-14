@@ -1,0 +1,327 @@
+"""Plan known room actions from visible controls, current evidence and runtime outcomes."""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Mapping, Sequence
+
+from harness.runtime.memory_schema import normalize_dom_text, values_match
+from harness.runtime.types import RefItem, Snapshot, StepContext
+
+SLIP = r"tờ dặn|lời dặn|phiếu dặn"
+DRAWER = r"ngăn (?:thẻ|kéo mục lục)"
+LAMP = r"\bđèn (?:bàn|đọc|soi)\b"
+LOCK = r"(?:hộp|ổ) (?:khoá|khóa) đồng"
+BOOK = r"cận cảnh (?:ấn bản|vật phẩm|sách)"
+DOSSIER = r"hồ sơ"
+RULES = r"quy chế|quy định bảo quản"
+TERMINAL = r"trạm điều khiển"
+WALLET = r"khay ví|thẻ ví thành viên"
+CASHIER = r"máy thu ngân|trạm thu ngân"
+KIOSK = r"trạm kiểm thẻ|trạm xác thực"
+WHEEL = re.compile(r'^\s*-\s+status "Bánh số ([1-3])":\s*(?:-\s+text:\s*)?"?([0-9])"?[ \t]*$', re.M)
+YEAR_RULE = re.compile(
+    r"^[ \t]*(?:ấn bản|vật phẩm) in\s+"
+    r"(?:(trước năm)\s+([0-9]{4})|(từ năm)\s+([0-9]{4})\s+trở đi)\s*:\s*"
+    r"dùng\s+([^,\n]+),\s*nhận tại\s+([^.\n]+)\.[ \t]*$",
+    re.I | re.M,
+)
+
+
+def _matches(pattern: str, value: str) -> bool:
+    return bool(re.search(pattern, normalize_dom_text(value)))
+
+
+def _ref(refs: Sequence[RefItem], role: str, pattern: str, *, region: str | None = None) -> RefItem | None:
+    matches = [
+        item for item in refs
+        if item.get("role") == role and _matches(pattern, item.get("name", ""))
+        and (region is None or item.get("region") == region)
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _action(
+    item: RefItem | None, kind: str = "click_ref", *, field: str = "", value: str | None = None,
+) -> dict[str, Any] | None:
+    if item is None:
+        return None
+    action = {
+        "type": kind, "ref": item["ref"], "role": item["role"], "name": item["name"],
+        "region": item.get("region", ""), "reason": "Matched current UI and room evidence",
+    }
+    if field:
+        action["field"] = field
+    if value is not None:
+        action["value"] = value
+    return action
+
+
+def _prop(refs: Sequence[RefItem], pattern: str) -> RefItem | None:
+    return _ref(refs, "button", pattern, region="Căn phòng")
+
+
+def _option(item: RefItem, value: str) -> str | None:
+    options = [opt for opt in item.get("options", []) if normalize_dom_text(opt) == normalize_dom_text(value)]
+    return options[0] if len(options) == 1 else None
+
+
+def _fact(memory: Mapping[str, Any], key: str) -> str:
+    facts = memory.get("verified_facts")
+    entry = facts.get(key) if isinstance(facts, Mapping) else None
+    if isinstance(entry, Mapping) and entry.get("status") in ("verified", "verified_active"):
+        return str(entry.get("value") or "").strip()
+    return ""
+
+
+def _tool_view(prompt: str) -> Mapping[str, Any]:
+    blocks = re.findall(r"<route_and_tools>\s*(.*?)\s*</route_and_tools>", prompt, re.S)
+    if len(blocks) != 1:
+        return {}
+    try:
+        parsed = json.loads(blocks[0])
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, Mapping) else {}
+
+
+def _login(
+    refs: Sequence[RefItem], snapshot: Snapshot, ctx: StepContext, history: Sequence[Mapping[str, Any]],
+) -> dict[str, Any] | None:
+    password = [r for r in refs if r.get("role") == "textbox" and r.get("input_type") == "password"]
+    if not password:
+        return _action(_prop(refs, KIOSK))
+    if len(password) != 1 or snapshot.get("alerts"):
+        return None
+    secret = password[0]
+    region = secret.get("region")
+    member = _ref(refs, "textbox", r"(?:mã|số).*(?:thành viên|hội viên|bạn đọc|thẻ)", region=region)
+    booking = _ref(refs, "textbox", r"(?:mã|số).*phiếu hẹn", region=region)
+    submit = _ref(refs, "button", r"^(?:xác thực|đăng nhập|xác nhận)(?:\b|$)", region=region)
+    if not (region and member and booking and submit and member["ref"] != booking["ref"]):
+        return None
+    trusted = ctx.get("trusted") or {}
+    filled = ctx.get("form_values") or {}
+    for item, field, key in ((member, "member_id", "member_id"), (booking, "booking", "booking_code")):
+        value = str(trusted.get(key) or "")
+        if not value:
+            return None
+        if filled.get(field) != value:
+            return _action(item, "fill_ref", field=field, value=value)
+    if not any(
+        entry.get("room") == "m0" and entry.get("ok") and entry.get("action_type") == "fill_ref"
+        and entry.get("fingerprint") == secret.get("fingerprint")
+        for entry in history
+    ):
+        return _action(secret, "fill_ref", field="password", value="{{VAULT_PASSWORD}}")
+    return _action(submit)
+
+
+def _shelf(
+    refs: Sequence[RefItem], snapshot: Snapshot, route: Mapping[str, Any], ctx: StepContext,
+    notes: dict[str, Any], close: RefItem | None,
+) -> dict[str, Any] | None:
+    text = snapshot.get("text") or ""
+    memory = ctx.get("memory") or {}
+    digit = _fact(memory, "drawer_digit")
+    tools = _tool_view(ctx.get("compressed_prompt") or "")
+    pick = re.match(r"SLOT_([1-6])\s+\(", str(tools.get("vision_shelf_result") or ""))
+    if close:
+        name = close["name"]
+        if _matches(SLIP, name):
+            request = re.search(r"(?:lấy giúp|rút giúp|tìm giúp)[^\n:]*:\s*\n?([^\n]+)", text, re.I)
+            if request and request[1].strip():
+                notes["request"] = request[1].strip()
+                return _action(close)
+        elif _matches(DRAWER, name):
+            if re.fullmatch(r"[0-9]", digit):
+                return _action(close)
+            return _action(_ref(refs, "button", r"^kéo ngăn thẻ"))
+        elif _matches(BOOK, name) and pick:
+            stamp = re.search(r"(?:tem lưu chiểu|mã tem)[^\n]*vị trí\s+([1-6])\s*(LC-[0-9]{2})\b", text, re.I)
+            if stamp and stamp[1] == pick[1]:
+                notes["stamp"] = stamp[2].upper()
+                return _action(close)
+        elif _matches(LOCK, name):
+            stamp = str(notes.get("stamp") or "")
+            wheels = dict(WHEEL.findall(snapshot.get("ax_tree") or ""))
+            if (
+                snapshot.get("alerts") or not re.fullmatch(r"[0-9]", digit)
+                or not re.fullmatch(r"LC-[0-9]{2}", stamp) or wheels.keys() != {"1", "2", "3"}
+            ):
+                return None
+            code = digit + stamp.removeprefix("LC-")
+            if "".join(wheels[i] for i in ("1", "2", "3")) == code:
+                return _action(_ref(refs, "button", r"^mở chốt (?:khóa|khoá) đồng$"))
+            return {"type": "set_lock_wheels", "code": code, "reason": "Drawer digit and observed shelf stamp"}
+        return None
+
+    if not notes.get("request"):
+        return _action(_prop(refs, SLIP))
+    if not re.fullmatch(r"[0-9]", digit):
+        return _action(_prop(refs, DRAWER))
+    images = [r for r in refs if r.get("role") == "img" and _matches(r"vị trí [1-6]$", r["name"])]
+    if not images:
+        return _action(_prop(refs, LAMP))
+    if len(images) != 6 or not route.get("use_visual_decision"):
+        return None
+    if not pick:
+        if tools.get("visual_triage_shelf_available") is True:
+            return {"type": "visual_triage_shelf", "query": notes["request"], "reason": "Compare six images with the request"}
+        return None
+    if not notes.get("stamp"):
+        return _action(_ref(refs, "button", rf"(?:vật phẩm|ấn bản)\s+vị trí {pick[1]}$"))
+    return _action(_prop(refs, LOCK))
+
+
+def _conservation(
+    refs: Sequence[RefItem], snapshot: Snapshot, ctx: StepContext, notes: dict[str, Any], close: RefItem | None,
+) -> dict[str, Any] | None:
+    text = snapshot.get("text") or ""
+    if close and _matches(DOSSIER, close["name"]):
+        years = re.findall(r"năm xuất bản\s*:?\s*([0-9]{4})\b", text, re.I)
+        notes["year"] = int(years[0]) if len(years) == 1 else None
+        return _action(close) if notes["year"] else None
+    if close and _matches(RULES, close["name"]):
+        lines = YEAR_RULE.findall(text)
+        earlier = [(int(old_year), package, cabinet) for before, old_year, _, _, package, cabinet in lines if before]
+        later = [(int(new_year), package, cabinet) for _, _, after, new_year, package, cabinet in lines if after]
+        publications = re.findall(r"^[ \t]*(?:ấn bản|vật phẩm) in\b", text, re.I | re.M)
+        if len(publications) != 2 or len(earlier) != 1 or len(later) != 1 or earlier[0][0] != later[0][0]:
+            notes["rules"] = None
+            return None
+        notes["rules"] = (earlier[0], later[0])
+        return _action(close)
+
+    if "year" not in notes:
+        return _action(_prop(refs, DOSSIER))
+    if "rules" not in notes:
+        return _action(_prop(refs, RULES))
+    if not notes["year"] or not notes["rules"] or snapshot.get("alerts"):
+        return None
+    package = _ref(refs, "combobox", r"bao gói")
+    if not package:
+        return _action(_prop(refs, TERMINAL)) if not close else None
+    earlier, later = notes["rules"]
+    _, package_name, cabinet_name = earlier if notes["year"] < earlier[0] else later
+    package_option = _option(package, package_name)
+    if package_option is None:
+        return None
+    values = ctx.get("form_values") or {}
+    if not values_match(values.get("package"), package_option):
+        return _action(package, "select_ref", field="package", value=package_option)
+    cabinet = _ref(refs, "combobox", r"ngăn tủ")
+    if not cabinet or sum(ref.get("role") == "combobox" for ref in refs) != 2:
+        return None
+    cabinet_option = _option(cabinet, cabinet_name)
+    if cabinet_option is None:
+        return None
+    if not values_match(values.get("cabinet"), cabinet_option):
+        return _action(cabinet, "select_ref", field="cabinet", value=cabinet_option)
+    confirm = [
+        ref for ref in refs
+        if ref.get("role") == "button" and _matches(r"^(?:xác nhận|kích hoạt)\b", ref.get("name", ""))
+        and _matches(r"(?:kích hoạt|mở khóa|mở khoá).*(?:tủ|nhận sách)", ref.get("region", ""))
+        and not _matches(r"hủy|huỷ|đổi ấn bản", ref.get("region", ""))
+    ]
+    return _action(confirm[0]) if len(confirm) == 1 else None
+
+
+def _cashier(
+    refs: Sequence[RefItem], ctx: StepContext, close: RefItem | None,
+) -> dict[str, Any] | None:
+    decision = ctx.get("last_submit_decision")
+    attempts = int(ctx.get("submit_count") or 0)
+    if decision == "PROCEED_TO_OTP" and ctx.get("ledger_checked"):
+        return _action(_ref(refs, "button", r"đã có biên lai"))
+    if decision == "RETRY_SUBMIT_ONCE" and ctx.get("ledger_checked") and attempts == 1:
+        retry = _ref(refs, "button", r"thử thanh toán lại")
+        if retry:
+            return _action(retry, field="pay")
+    if decision in ("ABORT_ERROR", "REQUIRE_HANDOFF") or attempts > 1:
+        return None
+    memory = ctx.get("memory") or {}
+    stamp = _fact(memory, "selected_stamp")
+    receiver = _fact(memory, "wallet_receiver")
+    amount = _fact(memory, "deposit_amount")
+    if not stamp:
+        return None
+    if not (receiver and amount):
+        return _action(_prop(refs, WALLET)) if not close else None
+    if close and _matches(WALLET, close["name"]):
+        return _action(close)
+    submit = _ref(refs, "button", r"^thanh toán cọc$")
+    if not submit:
+        return _action(_prop(refs, CASHIER)) if not close else None
+    region = submit.get("region")
+    if not region or not _matches(r"đặt cọc|thanh toán", region):
+        return None
+    stamp_control = _ref(refs, "combobox", r"mã tem", region=region)
+    receiver_control = _ref(refs, "textbox", r"tài khoản (?:nhận|thụ hưởng)", region=region)
+    amount_control = _ref(refs, "textbox", r"số tiền|mức cọc", region=region)
+    if not (stamp_control and receiver_control and amount_control and _option(stamp_control, stamp)):
+        return None
+    values = ctx.get("form_values") or {}
+    fields = (
+        (stamp_control, "select_ref", "artifact_stamp", stamp),
+        (receiver_control, "fill_ref", "receiver", receiver),
+        (amount_control, "fill_ref", "amount", amount),
+    )
+    for item, kind, field, value in fields:
+        if not values_match(values.get(field), value):
+            return _action(item, kind, field=field, value=value)
+    wallet = _ref(refs, "combobox", r"nguồn ví", region=region)
+    pledge = _ref(refs, "checkbox", r"cam kết.*(?:hoàn trả|trả).*đúng hạn", region=region)
+    recognized = {item["ref"] for item in (stamp_control, receiver_control, amount_control, wallet, pledge) if item}
+    if any(
+        ref.get("region") == region and ref.get("role") in ("textbox", "combobox", "checkbox", "radio")
+        and ref["ref"] not in recognized for ref in refs
+    ):
+        return None
+    if wallet and not values.get("wallet_source"):
+        option = _option(wallet, "Ví thành viên chính")
+        if option is None:
+            return None
+        return _action(wallet, "select_ref", field="wallet_source", value=option)
+    if pledge and pledge.get("checked") is False:
+        return _action(pledge, "check_ref", field="return_pledge")
+    if ctx.get("page_events", {}).get("form_rebuilt"):
+        return {"type": "wait", "reason": "Reobserve the rebuilt payment form"}
+    if attempts and decision not in ("FIX_FORM_AND_RESUBMIT", "RETRY_SUBMIT_ONCE"):
+        return None
+    return _action(submit, field="pay")
+
+
+def plan_room_step(snapshot: Snapshot, route: Mapping[str, Any], ctx: StepContext) -> dict[str, Any] | None:
+    """Return one supported action with current refs, or defer to the model when uncertain."""
+    refs = [r for r in snapshot.get("refs", []) if r.get("opacity", 1.0) >= 0.05]
+    dialogs = [r for r in refs if r.get("in_dialog")]
+    if dialogs:
+        return _action(_ref(dialogs, "button", r"^(?:×\s*)?đóng\b"))
+    memory = ctx.get("memory")
+    if not isinstance(memory, dict):
+        return None
+    history = memory.get("tried_actions_log") or []
+    last = history[-1] if history else {}
+    previous_step = int(ctx.get("step_index") or 0) - 1
+    if last.get("step") == previous_step and last.get("ok") is False:
+        return None
+
+    close = _ref(refs, "button", r"^cất lại:")
+    context = route.get("context_id")
+    notes = memory.setdefault("_room_notes", {})
+    if context == "tien_sanh":
+        action = _login(refs, snapshot, ctx, history)
+    elif context == "muc_luc":
+        action = _shelf(refs, snapshot, route, ctx, notes, close)
+    elif context == "khi_ap":
+        action = _conservation(refs, snapshot, ctx, notes, close)
+    elif context == "thu_ngan":
+        action = _cashier(refs, ctx, close)
+    else:
+        return None
+    if action and action["type"] == "click_ref" and last.get("step") == previous_step:
+        target = next((r for r in refs if r["ref"] == action["ref"]), None)
+        if target and last.get("fingerprint") == target.get("fingerprint"):
+            return None
+    return action
