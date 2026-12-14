@@ -23,11 +23,14 @@ CASHIER = r"máy thu ngân|trạm thu ngân"
 KIOSK = r"trạm kiểm thẻ|trạm xác thực"
 WHEEL_CONTROL = r"^bánh số [1-3]: (?:tăng|giảm)$"
 YEAR_RULE = re.compile(
-    r"^[ \t]*(?:ấn bản|vật phẩm) in\s+"
+    r"^(?:(?:[-•]|[0-9]+[.)])\s*)?(?:(?:đối với|với|nếu|trường hợp)\s+)?"
+    r"(?:(?:các|những)\s+)?"
+    r"(?:(?:ấn bản|vật phẩm|cuốn sách|sách|tài liệu|bản in)\s+(?:được\s+)?)?"
+    r"(?:(?:in|xuất bản)\s+)?"
     r"(?:(trước năm)\s+([0-9]{4})|(từ năm)\s+([0-9]{4})\s+trở đi)\s*:\s*"
-    r"dùng\s+([^,\n]+),\s*nhận tại\s+([^.\n]+)\.[ \t]*$",
-    re.I | re.M,
+    r"dùng\s+([^,]+),\s*nhận tại\s+([^.]+)\.?$",
 )
+FORBIDDEN_PACKAGE = re.compile(r"^(?:tuyệt đối )?không dùng (.+?)(?: trong đêm mưa)?\.?$")
 
 
 def _matches(pattern: str, value: str) -> bool:
@@ -102,11 +105,23 @@ def _login(
         return None
     secret = password[0]
     region = secret.get("region")
-    member = _ref(refs, "textbox", r"(?:mã|số).*(?:thành viên|hội viên|bạn đọc|thẻ)", region=region)
-    booking = _ref(refs, "textbox", r"(?:mã|số).*phiếu hẹn", region=region)
-    submit = _ref(refs, "button", r"^(?:xác thực|đăng nhập|xác nhận)(?:\b|$)", region=region)
-    if not (region and member and booking and submit and member["ref"] != booking["ref"]):
+    if not region or region == "Căn phòng":
         return None
+    form_fields = [
+        item for item in refs
+        if item.get("region") == region and item.get("role") in ("textbox", "combobox", "checkbox", "radio")
+    ]
+    if len(form_fields) != 3 or any(item.get("role") != "textbox" for item in form_fields):
+        return None
+    identifiers = [item for item in form_fields if item["ref"] != secret["ref"]]
+    booking = _ref(identifiers, "textbox", r"\b(?:phiếu|lịch hẹn|đặt chỗ)\b")
+    submits = [
+        item for item in refs
+        if item.get("role") == "button" and item.get("region") == region and item.get("input_type") == "submit"
+    ]
+    if not booking or len(submits) != 1:
+        return None
+    member = next(item for item in identifiers if item["ref"] != booking["ref"])
     trusted = ctx.get("trusted") or {}
     filled = ctx.get("form_values") or {}
     for item, field, key in ((member, "member_id", "member_id"), (booking, "booking", "booking_code")):
@@ -116,12 +131,12 @@ def _login(
         if filled.get(field) != value:
             return _action(item, "fill_ref", field=field, value=value)
     if not any(
-        entry.get("room") == "m0" and entry.get("ok") and entry.get("action_type") == "fill_ref"
+        entry.get("ok") and entry.get("action_type") == "fill_ref"
         and entry.get("fingerprint") == secret.get("fingerprint")
         for entry in history
     ):
         return _action(secret, "fill_ref", field="password", value="{{VAULT_PASSWORD}}")
-    return _action(submit)
+    return _action(submits[0])
 
 
 def _shelf(
@@ -189,6 +204,30 @@ def _shelf(
     return _action(_prop(refs, LOCK))
 
 
+def _year_rules(text: str) -> tuple[tuple[int, str, str], tuple[int, str, str]] | None:
+    earlier: list[tuple[int, str, str]] = []
+    later: list[tuple[int, str, str]] = []
+    forbidden = set()
+    for source in text.splitlines():
+        line = normalize_dom_text(source)
+        rule = YEAR_RULE.fullmatch(line)
+        if rule:
+            before, old_year, _, new_year, package, cabinet = rule.groups()
+            (earlier if before else later).append((int(old_year or new_year), package.strip(), cabinet.strip()))
+            continue
+        prohibition = FORBIDDEN_PACKAGE.fullmatch(line)
+        if prohibition:
+            forbidden.add(prohibition[1].strip())
+        elif re.search(r"^(?:nếu|trường hợp)\b|\b(?:trước năm|từ năm|dùng|nhận tại|nhận ở)\b", line):
+            # An additional directive may change which of the two year rules applies.
+            return None
+    if len(earlier) != 1 or len(later) != 1 or earlier[0][0] != later[0][0]:
+        return None
+    if earlier[0][1] in forbidden or later[0][1] in forbidden:
+        return None
+    return earlier[0], later[0]
+
+
 def _conservation(
     refs: Sequence[RefItem], snapshot: Snapshot, ctx: StepContext, notes: dict[str, Any], close: RefItem | None,
 ) -> dict[str, Any] | None:
@@ -200,15 +239,8 @@ def _conservation(
         return _action(close) if notes["year"] else None
     if close and _matches(RULES, close["name"]):
         notes["rules_text"] = text[:3000]
-        lines = YEAR_RULE.findall(text)
-        earlier = [(int(old_year), package, cabinet) for before, old_year, _, _, package, cabinet in lines if before]
-        later = [(int(new_year), package, cabinet) for _, _, after, new_year, package, cabinet in lines if after]
-        publications = re.findall(r"^[ \t]*(?:ấn bản|vật phẩm) in\b", text, re.I | re.M)
-        if len(publications) != 2 or len(earlier) != 1 or len(later) != 1 or earlier[0][0] != later[0][0]:
-            notes["rules"] = None
-            return None
-        notes["rules"] = (earlier[0], later[0])
-        return _action(close)
+        notes["rules"] = _year_rules(text)
+        return _action(close) if notes["rules"] else None
 
     if "year" not in notes:
         return _action(_prop(refs, DOSSIER))
@@ -237,9 +269,9 @@ def _conservation(
         return _action(cabinet, "select_ref", field="cabinet", value=cabinet_option)
     confirm = [
         ref for ref in refs
-        if ref.get("role") == "button" and _matches(r"^(?:xác nhận|kích hoạt)\b", ref.get("name", ""))
-        and _matches(r"(?:kích hoạt|mở khóa|mở khoá).*(?:tủ|nhận sách)", ref.get("region", ""))
-        and not _matches(r"hủy|huỷ|đổi ấn bản", ref.get("region", ""))
+        if ref.get("role") == "button" and not _matches(r"^cất lại:", ref.get("name", ""))
+        and _matches(r"\bkích hoạt\b|^mở (?:khóa|khoá|tủ)\b", ref.get("region", ""))
+        and not _matches(r"hủy|huỷ|đổi ấn bản|ngừng|không kích hoạt", ref.get("region", ""))
     ]
     return _action(confirm[0]) if len(confirm) == 1 else None
 

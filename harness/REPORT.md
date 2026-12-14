@@ -48,6 +48,8 @@ Bộ kiểm tra cục bộ tự dựng tái hiện trường hợp cảnh báo n
 
 Một biến thể cục bộ đổi tiêu đề tờ dặn, nhãn đèn, nút chọn sách và tên cận cảnh từng làm luồng agent đóng rồi mở tờ dặn lặp lại đến 60 bước. Sau sửa, agent đọc nội dung trong tờ dặn đang mở, nối vị trí do thị giác chọn với nút trên kệ và dùng giá trị bánh số hiện tại để chọn chiều xoay ngắn hơn. Biến thể này qua Phòng Mục Lục trong 14 bước với bộ thị giác mô phỏng và 0 lượt chat. Mã tem đã xác thực tiếp tục dùng được ở Quầy Thu Ngân. Hai lượt model thật sau bản sửa đều qua 4/4, với Phòng Mục Lục lần lượt dùng 17 và 21 bước. Tổng chi phí chuẩn từ hai sổ đo vẫn là 0,0002 USD.
 
+Biến thể tiếp theo đổi nhãn ba ô đăng nhập, đảo thứ tự hai điều khoản quy chế, dùng mốc năm mới từ trang và đặt cùng nhãn cho hai nút ở tủ. Agent nhận diện ô mật khẩu và nút gửi theo kiểu HTML trong cùng biểu mẫu, rồi dùng nhãn phiếu để xác định ô phiếu. Ở Buồng Khí Áp, agent chỉ tự chọn khi hai điều khoản năm bổ sung cho nhau, tên các lựa chọn khớp giao diện và khung kích hoạt có đích duy nhất. Lượt model thật trên biến thể này qua 4/4, với Tiền Sảnh 6 bước và Buồng Khí Áp 8 bước. Sổ đo ghi một lượt gọi thị giác ở Phòng Mục Lục và không có lượt chat.
+
 Trạng thái bàn giao trước tối ưu ngày 14/12/2026:
 
 - Đã cài Python 3.12.16, pytest và Chromium cục bộ trong `.venv/`; môi trường và key không đưa lên Git.
