@@ -25,8 +25,8 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 > Gợi ý: cách chờ DOM ổn định, luật nâng một giả thuyết thành dữ kiện đã xác thực, cách hạ trạng thái form khi trang báo lỗi.
 
-- **Quyết định:** TODO
-- **Đánh đổi:** TODO
+- **Quyết định:** Kịch bản Tiền Sảnh kiểm tra biểu mẫu chuẩn trước khi nhập và xác nhận kết quả trên trang. Khi quan sát, agent chờ DOM ổn định, lọc phần tử có opacity dưới 0,05 khỏi danh sách thao tác và chỉ xác thực mã tem khi giao diện hoặc tiến trình xác nhận đã mở khóa. Khi biểu mẫu báo lỗi, bộ nhớ đánh dấu cần kiểm tra lại và giữ các dữ kiện bền.
+- **Đánh đổi:** Biểu mẫu đăng nhập biến đổi cần agent đọc nhãn nên có thể tốn thêm lượt gọi model. Chờ DOM thêm một nhịp giúp giảm nguy cơ đọc cụm điều khiển đang dựng lại.
 
 ### Chọn model và nén ngữ cảnh — `agent/router.py`, `agent/compress_context.py`
 
