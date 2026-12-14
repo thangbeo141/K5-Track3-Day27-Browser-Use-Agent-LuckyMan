@@ -6,21 +6,22 @@ import re
 from typing import Any, Mapping, Sequence
 
 from harness.agent.checkout_ui import payment_button
+from harness.agent.shelf_ui import read_slip, shelf_slot, wheel_positions
 from harness.runtime.memory_schema import normalize_dom_text, values_match
 from harness.runtime.types import RefItem, Snapshot, StepContext
 
 SLIP = r"tờ dặn|lời dặn|phiếu dặn"
 DRAWER = r"ngăn (?:thẻ|kéo mục lục)|hộc thẻ"
-LAMP = r"\bđèn (?:bàn|đọc|soi)\b"
+LAMP = r"^đèn\b"
 LOCK = r"(?:hộp|ổ) (?:khoá|khóa) đồng"
-BOOK = r"cận cảnh (?:ấn bản|vật phẩm|sách)"
+BOOK = r"\bcận cảnh\b"
 DOSSIER = r"hồ sơ"
 RULES = r"quy chế|quy định bảo quản"
 TERMINAL = r"trạm điều khiển"
 WALLET = r"khay ví|thẻ ví|ví (?:ký quỹ|thành viên)"
 CASHIER = r"máy thu ngân|trạm thu ngân"
 KIOSK = r"trạm kiểm thẻ|trạm xác thực"
-WHEEL = re.compile(r'^\s*-\s+status "Bánh số ([1-3])":\s*(?:-\s+text:\s*)?"?([0-9])"?[ \t]*$', re.M)
+WHEEL_CONTROL = r"^bánh số [1-3]: (?:tăng|giảm)$"
 YEAR_RULE = re.compile(
     r"^[ \t]*(?:ấn bản|vật phẩm) in\s+"
     r"(?:(trước năm)\s+([0-9]{4})|(từ năm)\s+([0-9]{4})\s+trở đi)\s*:\s*"
@@ -131,52 +132,60 @@ def _shelf(
     memory = ctx.get("memory") or {}
     digit = _fact(memory, "drawer_digit")
     tools = _tool_view(ctx.get("compressed_prompt") or "")
-    pick = re.match(r"SLOT_([1-6])\s+\(", str(tools.get("vision_shelf_result") or ""))
+    pick = re.match(r"^SLOT_([1-6])\b", str(tools.get("vision_shelf_result") or ""))
     if close:
         name = close["name"]
         if _matches(SLIP, name):
-            request = re.search(r"(?:lấy giúp|rút giúp|tìm giúp)[^\n:]*:\s*\n?([^\n]+)", text, re.I)
-            if request and request[1].strip():
-                notes["request"] = request[1].strip()
-                return _action(close)
+            notes["request"] = read_slip(snapshot, close)
+            return _action(close) if notes["request"] else None
         elif _matches(DRAWER, name):
             if re.fullmatch(r"[0-9]", digit):
                 return _action(close)
             return _action(_ref(refs, "button", r"^kéo ngăn thẻ"))
-        elif _matches(BOOK, name) and pick:
-            candidates = re.findall(r"vị trí\s+([1-6])\s*:?\s*(LC-[0-9]{2})\b", text, re.I)
-            if len(candidates) == 1 and candidates[0][0] == pick[1]:
-                notes["stamp"] = candidates[0][1].upper()
-                return _action(close)
         elif _matches(LOCK, name):
             stamp = str(notes.get("stamp") or "")
-            wheels = dict(WHEEL.findall(snapshot.get("ax_tree") or ""))
+            wheels = wheel_positions(snapshot)
             if (
                 snapshot.get("alerts") or not re.fullmatch(r"[0-9]", digit)
+                or not pick or notes.get("stamp_slot") != pick[1]
                 or not re.fullmatch(r"LC-[0-9]{2}", stamp) or wheels.keys() != {"1", "2", "3"}
             ):
                 return None
             code = digit + stamp.removeprefix("LC-")
-            if "".join(wheels[i] for i in ("1", "2", "3")) == code:
-                return _action(_ref(refs, "button", r"^mở chốt (?:khóa|khoá) đồng$"))
-            return {"type": "set_lock_wheels", "code": code, "reason": "Drawer digit and observed shelf stamp"}
+            for index, wanted in enumerate(code, start=1):
+                forward = (int(wanted) - int(wheels[str(index)])) % 10
+                if forward:
+                    backward = _ref(refs, "button", rf"^bánh số {index}: giảm$")
+                    increase = _ref(refs, "button", rf"^bánh số {index}: tăng$")
+                    return _action((backward or increase) if forward > 5 else (increase or backward))
+            return _action(_ref(refs, "button", r"^mở chốt (?:khóa|khoá) đồng$"))
+        elif _matches(BOOK, name) and pick:
+            candidates = re.findall(r"vị trí\s+([1-6])\s*:?\s*(LC-[0-9]{2})\b", text, re.I)
+            stamps = {stamp.upper() for slot, stamp in candidates if slot == pick[1]}
+            notes["stamp"] = next(iter(stamps)) if len(stamps) == 1 else ""
+            notes["stamp_slot"] = pick[1]
+            return _action(close) if notes["stamp"] else None
         return None
 
-    if not notes.get("request"):
+    if "request" not in notes:
         return _action(_prop(refs, SLIP))
     if not re.fullmatch(r"[0-9]", digit):
         return _action(_prop(refs, DRAWER))
-    images = [r for r in refs if r.get("role") == "img" and _matches(r"vị trí [1-6]$", r["name"])]
+    images = [r for r in refs if r.get("role") == "img" and shelf_slot(r["name"])]
     if not images:
         return None if route.get("send_image") else _action(_prop(refs, LAMP))
     if len(images) != 6 or not route.get("use_visual_decision"):
         return None
     if not pick:
-        if tools.get("visual_triage_shelf_available") is True:
+        if notes.get("request") and tools.get("visual_triage_shelf_available") is True:
             return {"type": "visual_triage_shelf", "query": notes["request"], "reason": "Compare six images with the request"}
         return None
+    if notes.get("stamp_slot") != pick[1]:
+        image = next((item for item in images if shelf_slot(item["name"]) == pick[1]), None)
+        if image:
+            return _action(_ref(refs, "button", rf"\bvị trí {pick[1]}$", region=image.get("region")))
     if not notes.get("stamp"):
-        return _action(_ref(refs, "button", rf"(?:vật phẩm|ấn bản)\s+vị trí {pick[1]}$"))
+        return None
     return _action(_prop(refs, LOCK))
 
 
@@ -328,8 +337,15 @@ def plan_room_step(snapshot: Snapshot, route: Mapping[str, Any], ctx: StepContex
         action = _cashier(refs, ctx, close)
     else:
         return None
-    if action and action["type"] == "click_ref" and last.get("step") == previous_step:
+    if action and action["type"] == "click_ref":
         target = next((r for r in refs if r["ref"] == action["ref"]), None)
-        if target and last.get("fingerprint") == target.get("fingerprint"):
+        repeated = target and last.get("step") == previous_step and last.get("fingerprint") == target.get("fingerprint")
+        if _matches(WHEEL_CONTROL, action.get("name", "")):
+            current_wheels = wheel_positions(snapshot)
+            previous_wheels = notes.get("wheel_before_click")
+            if repeated and previous_wheels == current_wheels:
+                return None
+            notes["wheel_before_click"] = current_wheels
+        elif repeated:
             return None
     return action

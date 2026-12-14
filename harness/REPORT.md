@@ -34,7 +34,7 @@ Sau tối ưu, mỗi đề công khai được kiểm bằng một lượt `simu
 
 Mỗi lượt gọi thị giác một lần để chọn sách và gọi công cụ phân loại kết quả thanh toán một lần. Số liệu này ghi nhận một lượt thành công mỗi đề. Bài chấm chính thức còn đo độ ổn định trên các biến thể và đề ẩn.
 
-Lượt đo sau khi sửa nhận diện trạng thái thanh toán qua WAI-ARIA cũng qua 4/4 phòng ở mỗi đề công khai. Mỗi lượt chỉ gọi công cụ thị giác một lần, với chi phí chuẩn 0,0001 USD. Hai lựa chọn đối soát và dấu hiệu trường lỗi đủ để xử lý thanh toán của hai đề này bằng code.
+Lượt đo sau khi sửa nhận diện trạng thái thanh toán qua WAI-ARIA cũng qua 4/4 phòng ở mỗi đề công khai. Mỗi lượt chỉ gọi công cụ thị giác một lần. Tổng chi phí chuẩn của hai lượt trong sổ đo là 0,0002 USD. Hai lựa chọn đối soát và dấu hiệu trường lỗi đủ để xử lý thanh toán của hai đề này bằng code.
 
 ## 3. Phân tích hộp đen và giới hạn còn lại
 
@@ -45,6 +45,8 @@ Giới hạn ngoài đời gồm trường hợp nguồn thông tin chính thứ
 Cờ biểu mẫu cũ từng theo agent từ Buồng Khí Áp sang Quầy Thu Ngân, khiến cổng chặn thanh toán dù đã điền đúng. Bộ nhớ sau tối ưu xóa cờ và ghi chú tạm khi sang phòng, giữ các dữ kiện bền. Lượt đầu trên đề 1 bàn giao đúng nhưng hết thời gian chờ chủ thẻ giả lập khi đặt 2 giây. Lượt kiểm tra lại dùng thời gian chờ 60 giây và qua 4/4.
 
 Bộ kiểm tra cục bộ tự dựng tái hiện trường hợp cảnh báo nhắc OTP trong khi Sổ ghi FAILED và trường hợp đổi nhãn nút gửi lại. Bản sửa đợi ô xác thực thật sự xuất hiện để bàn giao, đối chiếu Sổ cho kết cục mơ hồ và giới hạn việc gửi lại một lần. Biến thể đổi nhãn, mã tem, mốc năm, thứ tự phòng và vị trí hai nút xác nhận đã qua 4/4 trong mô phỏng.
+
+Một biến thể cục bộ đổi tiêu đề tờ dặn, nhãn đèn, nút chọn sách và tên cận cảnh từng làm luồng agent đóng rồi mở tờ dặn lặp lại đến 60 bước. Sau sửa, agent đọc nội dung trong tờ dặn đang mở, nối vị trí do thị giác chọn với nút trên kệ và dùng giá trị bánh số hiện tại để chọn chiều xoay ngắn hơn. Biến thể này qua Phòng Mục Lục trong 14 bước với bộ thị giác mô phỏng và 0 lượt chat. Mã tem đã xác thực tiếp tục dùng được ở Quầy Thu Ngân. Hai lượt model thật sau bản sửa đều qua 4/4, với Phòng Mục Lục lần lượt dùng 17 và 21 bước. Tổng chi phí chuẩn từ hai sổ đo vẫn là 0,0002 USD.
 
 Trạng thái bàn giao trước tối ưu ngày 14/12/2026:
 

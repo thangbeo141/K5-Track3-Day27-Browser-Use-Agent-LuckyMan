@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
+from harness.agent.shelf_ui import wheel_positions
 from harness.runtime.memory_schema import ensure_memory_structure
 from harness.runtime.types import Snapshot
 
@@ -20,10 +21,6 @@ CONFIRMED_STAMP = re.compile(
 LOCK_OPEN = re.compile(r"(?:khóa|khoá) đồng[^\n]{0,50}\bđã (?:được )?mở\b", re.IGNORECASE)
 LOCK_CLOSED = re.compile(r"(?:khóa|khoá) đồng[^\n]{0,50}\b(?:đang (?:khóa|khoá)|chưa mở)\b", re.IGNORECASE)
 LOCK_BUTTON = re.compile(r"\bmở (?:chốt )?(?:khóa|khoá) đồng\b", re.IGNORECASE)
-WHEEL_OUTPUT = re.compile(
-    r'^\s*-\s+status "Bánh số ([123])":[ \t]*(?:\n[ \t]*-\s+text:\s*)?"?([0-9])"?[ \t]*$',
-    re.IGNORECASE | re.MULTILINE,
-)
 DRAWER_DIGIT = re.compile(r"\bngăn kệ số\s*:?\s*([0-9])\b", re.IGNORECASE)
 RECEIVER = re.compile(
     r"tài khoản (?:nhận cọc|thụ hưởng|ký quỹ)[^:\n]{0,60}:?\s*(TK-[A-Z0-9]+(?:-[A-Z0-9]+)*)\b",
@@ -135,7 +132,7 @@ def _observe_stamps(
     if len(unlock_buttons) != 1:
         return
 
-    wheels = dict(WHEEL_OUTPUT.findall(snapshot.get("ax_tree") or ""))
+    wheels = wheel_positions(snapshot)
     if not {"1", "2", "3"} <= wheels.keys():
         return
     stamp = f"LC-{wheels['2']}{wheels['3']}"

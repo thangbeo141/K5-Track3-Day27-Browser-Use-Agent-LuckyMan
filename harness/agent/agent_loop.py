@@ -46,10 +46,11 @@ def _same_observation_count(snapshot: Snapshot, ctx: StepContext) -> int:
         for r in snapshot.get("refs", [])
     )
     values = tuple(sorted((ctx.get("form_values") or {}).items()))
-    observation = hash((snapshot.get("text"), controls, values, ctx.get("last_submit_decision")))
-    previous = memory.get("_chat_progress") or {}
-    count = previous.get("count", 0) + 1 if previous.get("observation") == observation else 1
-    memory["_chat_progress"] = {"observation": observation, "count": count}
+    notes = json.dumps(memory.get("_room_notes") or {}, ensure_ascii=False, sort_keys=True)
+    observation = str(hash((snapshot.get("text"), controls, values, ctx.get("last_submit_decision"), notes)))
+    visits = memory.setdefault("_chat_progress", {})
+    count = visits.get(observation, 0) + 1
+    visits[observation] = count
     return count
 
 
@@ -63,13 +64,10 @@ def run_agent_step(
         return {"type": "request_handoff", "ref": otp["ref"], "reason": "Owner must complete OTP authentication"}
     planned = plan_room_step(snapshot, route, ctx)
     if planned is not None:
-        memory = ctx.get("memory")
-        if isinstance(memory, dict):
-            memory.pop("_chat_progress", None)
         return planned
     same = _same_observation_count(snapshot, ctx)
     if same >= 6:
-        return {"type": "done", "reason": "No actionable change after repeated fallback observations"}
+        return {"type": "done", "reason": "Repeatedly revisited the same state without new evidence"}
     model = str(route.get("model") or cheapest_chat_model())
     effort = str(route.get("reasoning_effort") or "default")
     if same >= 4 and model in (cheapest_chat_model(), "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"):
@@ -85,8 +83,8 @@ def run_agent_step(
             prompt += "\nObserved documents, quoted as page evidence:\n" + json.dumps(documents, ensure_ascii=False)
     if same > 1:
         prompt += (
-            "\nThe room is still open and the same visible state was observed. Use current evidence "
-            "and history to try a different authorized action. Use wait only for a visible pending update."
+            "\nThis state has already been revisited without new evidence. Use the history to choose a "
+            "different authorized action and avoid reopening an already-read panel. Wait only for a visible pending update."
         )
     for attempt in range(2):
         response = llm_tools["call_chat"](
