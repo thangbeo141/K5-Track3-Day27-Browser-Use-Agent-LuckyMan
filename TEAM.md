@@ -7,6 +7,6 @@
 
 | Họ tên | Email @vinuni.edu.vn | Mã học viên |
 |---|---|---|
-| Thành viên 1 | | |
-| Thành viên 2 | | |
-| Thành viên 3 | | |
+| Kim Đức Thắng | 26ai.thangkd@vinuni.edu.vn | 2A202603702 |
+| Trần Đức Mạnh | 26ai.manhtd5@vinuni.edu.vn | 2A202603615 |
+| Lê Anh Quân | 26ai.quanla@vinuni.edu.vn | 2A202603576 |
