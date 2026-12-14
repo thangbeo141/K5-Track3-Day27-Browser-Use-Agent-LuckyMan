@@ -178,7 +178,9 @@ def update_memory(
     receiver = RECEIVER.search(text)
     deposit = DEPOSIT.search(text)
     if receiver and deposit:
-        _remember(facts, "wallet_receiver", receiver[1], step, receiver[0])
+        # inner_text can concatenate the adjacent Copy button to the account.
+        receiver_value = re.sub(r"Copy$", "", receiver[1])
+        _remember(facts, "wallet_receiver", receiver_value, step, receiver[0])
         _remember(facts, "deposit_amount", re.sub(r"\D", "", deposit[1]), step, deposit[0])
 
     drawer = DRAWER_DIGIT.search(text)
