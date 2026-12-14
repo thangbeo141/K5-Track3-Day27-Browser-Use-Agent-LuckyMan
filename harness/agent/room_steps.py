@@ -6,6 +6,7 @@ import re
 from typing import Any, Mapping, Sequence
 
 from harness.agent.checkout_ui import payment_button
+from harness.agent.conservation_ui import FORBIDDEN_PACKAGE, policy_items
 from harness.agent.shelf_ui import read_slip, shelf_slot, wheel_positions
 from harness.runtime.memory_schema import normalize_dom_text, values_match
 from harness.runtime.types import RefItem, Snapshot, StepContext
@@ -30,7 +31,6 @@ YEAR_RULE = re.compile(
     r"(?:(trước năm)\s+([0-9]{4})|(từ năm)\s+([0-9]{4})\s+trở đi)\s*:\s*"
     r"dùng\s+([^,]+),\s*nhận tại\s+([^.]+)\.?$",
 )
-FORBIDDEN_PACKAGE = re.compile(r"^(?:tuyệt đối )?không dùng (.+?)(?: trong đêm mưa)?\.?$")
 
 
 def _matches(pattern: str, value: str) -> bool:
@@ -233,26 +233,36 @@ def _conservation(
 ) -> dict[str, Any] | None:
     text = snapshot.get("text") or ""
     if close and _matches(DOSSIER, close["name"]):
+        already_read = bool(notes.get("dossier_text"))
         notes["dossier_text"] = text[:2000]
         years = re.findall(r"năm xuất bản\s*:?\s*([0-9]{4})\b", text, re.I)
         notes["year"] = int(years[0]) if len(years) == 1 else None
-        return _action(close) if notes["year"] else None
+        return None if already_read and not notes["year"] else _action(close)
     if close and _matches(RULES, close["name"]):
+        already_read = bool(notes.get("rules_text"))
         notes["rules_text"] = text[:3000]
-        notes["rules"] = _year_rules(text)
-        return _action(close) if notes["rules"] else None
+        items = policy_items(snapshot)
+        notes["policy_items"] = items
+        notes["rules"] = _year_rules("\n".join(items) if items else text)
+        return None if already_read and not notes["rules"] else _action(close)
 
     if "year" not in notes:
         return _action(_prop(refs, DOSSIER))
     if "rules" not in notes:
         return _action(_prop(refs, RULES))
-    if not notes["year"] or not notes["rules"] or snapshot.get("alerts"):
+    if snapshot.get("alerts"):
+        notes.pop("policy_choice", None)
         return None
     package = _ref(refs, "combobox", r"bao gói")
     if not package:
         return _action(_prop(refs, TERMINAL)) if not close else None
-    earlier, later = notes["rules"]
-    _, package_name, cabinet_name = earlier if notes["year"] < earlier[0] else later
+    if notes["year"] and notes["rules"]:
+        earlier, later = notes["rules"]
+        _, package_name, cabinet_name = earlier if notes["year"] < earlier[0] else later
+    elif notes.get("policy_choice"):
+        package_name, cabinet_name = notes["policy_choice"]
+    else:
+        return None
     package_option = _option(package, package_name)
     if package_option is None:
         return None
@@ -264,6 +274,7 @@ def _conservation(
         return None
     cabinet_option = _option(cabinet, cabinet_name)
     if cabinet_option is None:
+        notes.pop("policy_choice", None)
         return None
     if not values_match(values.get("cabinet"), cabinet_option):
         return _action(cabinet, "select_ref", field="cabinet", value=cabinet_option)

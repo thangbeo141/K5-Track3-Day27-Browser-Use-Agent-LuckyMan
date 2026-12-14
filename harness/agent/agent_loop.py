@@ -5,6 +5,7 @@ import json
 from typing import Any, Callable, Mapping
 
 from harness.agent.checkout_ui import payment_button
+from harness.agent.conservation_ui import choose_conservation_rule
 from harness.agent.room_steps import plan_room_step
 from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import Snapshot, StepContext
@@ -65,6 +66,10 @@ def run_agent_step(
     planned = plan_room_step(snapshot, route, ctx)
     if planned is not None:
         return planned
+    if route.get("context_id") == "khi_ap" and choose_conservation_rule(snapshot, ctx, llm_tools):
+        planned = plan_room_step(snapshot, route, ctx)
+        if planned is not None:
+            return planned
     same = _same_observation_count(snapshot, ctx)
     if same >= 6:
         return {"type": "done", "reason": "Repeatedly revisited the same state without new evidence"}

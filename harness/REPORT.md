@@ -50,6 +50,8 @@ Một biến thể cục bộ đổi tiêu đề tờ dặn, nhãn đèn, nút c
 
 Biến thể tiếp theo đổi nhãn ba ô đăng nhập, đảo thứ tự hai điều khoản quy chế, dùng mốc năm mới từ trang và đặt cùng nhãn cho hai nút ở tủ. Agent nhận diện ô mật khẩu và nút gửi theo kiểu HTML trong cùng biểu mẫu, rồi dùng nhãn phiếu để xác định ô phiếu. Ở Buồng Khí Áp, agent chỉ tự chọn khi hai điều khoản năm bổ sung cho nhau, tên các lựa chọn khớp giao diện và khung kích hoạt có đích duy nhất. Lượt model thật trên biến thể này qua 4/4, với Tiền Sảnh 6 bước và Buồng Khí Áp 8 bước. Sổ đo ghi một lượt gọi thị giác ở Phòng Mục Lục và không có lượt chat.
 
+Bản đọc quy chế qua danh sách WAI-ARIA xử lý được một ca tự dựng mà lời dẫn có chữ “dùng” từng làm bộ đọc quy chế chuyển sang chat. Khi quy chế phân loại theo chất liệu, agent mở tài liệu và tủ bằng code, cho công cụ phân loại chọn một điều khoản có phương án thực sự xuất hiện trong danh sách, rồi kiểm tra ngăn tủ trên giao diện trước khi xác nhận. Hai biến thể này đều qua 4/4 trong lượt model thật, với Buồng Khí Áp 8 bước và không có lượt chat. Biến thể quy chế chất liệu dùng thêm một lượt phân loại. Tổng chi phí chuẩn của hai lượt là 0,0003 USD.
+
 Trạng thái bàn giao trước tối ưu ngày 14/12/2026:
 
 - Đã cài Python 3.12.16, pytest và Chromium cục bộ trong `.venv/`; môi trường và key không đưa lên Git.
